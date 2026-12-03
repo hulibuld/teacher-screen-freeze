@@ -1,0 +1,16 @@
+{
+  "Enabled": false,
+  "TeacherIp": "",
+  "HeartbeatPort": 4809,
+  "LantPort": 4705,
+  "FreezeScreen": true,
+  "KeepHeartbeat": true,
+  "BlockInbound": true,
+  "FakeConnections": true,
+  "MediaDir": "画面",
+  "VideoFile": "",
+  "SecondsPerImage": 8,
+  "Mode": 0,
+  "BlockPorts": [],
+  "AllowIp": []
+}

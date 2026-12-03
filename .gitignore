@@ -1,0 +1,11 @@
+# 本地交接文档，永不外传
+交接文档.md
+交接文档*.md
+HANDOFF.local.md
+
+# 系统垃圾
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+日志/
