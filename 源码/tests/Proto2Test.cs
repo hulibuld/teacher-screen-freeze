@@ -94,8 +94,8 @@ namespace NcreShield
         static void Main()
         {
             Console.OutputEncoding = Encoding.UTF8;
-            const string STU = "10.130.27.53";
-            const string TEA = "10.130.27.251";
+            const string STU = "192.0.2.53";
+            const string TEA = "192.0.2.251";
 
             Console.WriteLine("[1] MESS 信封解析");
 
