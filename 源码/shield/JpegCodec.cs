@@ -49,13 +49,100 @@ namespace NcreShield
         }
 
         /// <summary>
+        /// 把"给人看的图"转成"学生端上传时的线格式"。
+        ///
+        /// 实测（真实抓包帧 seq=1384 重组后直接打开）：学生端上传的 JPEG 是上下颠倒的，
+        /// 任务栏在顶部、窗口标题栏在底部。按 FLIP_TOP_BOTTOM + Cb/Cr 反相处理后方向与颜色才正常。
+        ///
+        /// 结论：学生端把 Windows DIB（自下而上存储）直接当 JPEG 编码，
+        /// 且 Cb/Cr 两个色度平面按 255-x 存。教师端解码时会做一次逆变换还原。
+        ///
+        /// 所以这里必须**主动做一次同样的变换**，让教师端的逆变换刚好抵消，
+        /// 最终显示才是素材本来的样子。
+        /// </summary>
+        public static Bitmap ToStudentWireFormat(Image src)
+        {
+            int w = src.Width, h = src.Height;
+            var dst = new Bitmap(w, h, PixelFormat.Format24bppRgb);
+
+            // 逐像素：垂直翻转 + YCbCr 色度反相（Y 不动）
+            var srcBmp = src as Bitmap;
+            bool owned = false;
+            if (srcBmp == null || srcBmp.PixelFormat != PixelFormat.Format24bppRgb)
+            {
+                srcBmp = new Bitmap(src, w, h);
+                owned = true;
+            }
+
+            var rect = new Rectangle(0, 0, w, h);
+            var sd = srcBmp.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+            var dd = dst.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format24bppRgb);
+            try
+            {
+                int sb = Math.Abs(sd.Stride);
+                int db = Math.Abs(dd.Stride);
+                var srow = new byte[sb];
+                var drow = new byte[db];
+
+                for (int y = 0; y < h; y++)
+                {
+                    // 源第 y 行 → 目标第 (h-1-y) 行，这就是垂直翻转
+                    System.Runtime.InteropServices.Marshal.Copy(
+                        IntPtr.Add(sd.Scan0, y * sd.Stride), srow, 0, sb);
+
+                    for (int x = 0; x < w; x++)
+                    {
+                        int i = x * 3;
+                        byte b = srow[i], g = srow[i + 1], r = srow[i + 2];
+
+                        // RGB -> YCbCr（BT.601，JPEG 用的那套）
+                        double Y = 0.299 * r + 0.587 * g + 0.114 * b;
+                        double Cb = -0.168736 * r - 0.331264 * g + 0.5 * b + 128.0;
+                        double Cr = 0.5 * r - 0.418688 * g - 0.081312 * b + 128.0;
+
+                        // 色度反相（教师端会再反一次，抵消）
+                        Cb = 255.0 - Cb;
+                        Cr = 255.0 - Cr;
+
+                        // YCbCr -> RGB
+                        double R = Y + 1.402 * (Cr - 128.0);
+                        double G = Y - 0.344136 * (Cb - 128.0) - 0.714136 * (Cr - 128.0);
+                        double B = Y + 1.772 * (Cb - 128.0);
+
+                        drow[i]     = Clamp(B);
+                        drow[i + 1] = Clamp(G);
+                        drow[i + 2] = Clamp(R);
+                    }
+
+                    System.Runtime.InteropServices.Marshal.Copy(
+                        drow, 0, IntPtr.Add(dd.Scan0, (h - 1 - y) * dd.Stride), db);
+                }
+            }
+            finally
+            {
+                srcBmp.UnlockBits(sd);
+                dst.UnlockBits(dd);
+                if (owned) srcBmp.Dispose();
+            }
+            return dst;
+        }
+
+        static byte Clamp(double v)
+        {
+            if (v < 0) return 0;
+            if (v > 255) return 255;
+            return (byte)(v + 0.5);
+        }
+
+        /// <summary>
         /// 编码成恰好 target 字节的 JPEG。target 来自原帧的 tot 字段。
         /// </summary>
         public static byte[] EncodeExact(Image src, int w, int h, int target)
         {
             if (target < 512) throw new ArgumentOutOfRangeException("target", "目标长度过小：" + target);
 
-            using (var bmp = Resize(src, w, h))
+            using (var scaled = Resize(src, w, h))
+            using (var bmp = ToStudentWireFormat(scaled))
             {
                 // 从高到低找第一个不超过 target 的质量
                 byte[] best = null;
@@ -85,18 +172,21 @@ namespace NcreShield
                     for (int shrink = 90; shrink >= 10; shrink -= 10)
                     {
                         int nw = Math.Max(8, w * shrink / 100), nh = Math.Max(6, h * shrink / 100);
-                        using (var small = Resize(bmp, nw, nh))
+                        using (var small = ToStudentWireFormat(Resize(scaled, nw, nh)))
                         {
                             var t = Encode(small, 60);
                             if (t.Length <= target) return PadTo(t, target);
                         }
                     }
                     // 最后一招：8x6 纯色方块，任何 JPEG 编码器都在 400 字节内
-                    using (var tiny = new Bitmap(8, 6, PixelFormat.Format24bppRgb))
+                    using (var flat = new Bitmap(8, 6, PixelFormat.Format24bppRgb))
                     {
-                        using (var g = Graphics.FromImage(tiny)) g.Clear(Color.FromArgb(32, 34, 38));
-                        var t = Encode(tiny, 50);
-                        if (t.Length <= target) return PadTo(t, target);
+                        using (var g = Graphics.FromImage(flat)) g.Clear(Color.FromArgb(32, 34, 38));
+                        using (var tiny = ToStudentWireFormat(flat))
+                        {
+                            var t = Encode(tiny, 50);
+                            if (t.Length <= target) return PadTo(t, target);
+                        }
                     }
                     throw new InvalidOperationException("无法把画面压到 " + target + " 字节");
                 }

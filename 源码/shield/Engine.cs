@@ -57,6 +57,20 @@ namespace NcreShield
             parts.Add("udp.SrcPort == " + _cfg.LantPort);
             parts.Add("udp.DstPort == " + _cfg.HeartbeatPort);
             parts.Add("udp.SrcPort == " + _cfg.HeartbeatPort);
+
+            // 会话通道：MESS 的远程观看通知从这里下发
+            if (_cfg.BlockRemoteView || _cfg.BlockCommand)
+            {
+                parts.Add("udp.DstPort == " + _cfg.SessionPort);
+                parts.Add("udp.SrcPort == " + _cfg.SessionPort);
+            }
+
+            // 4806/TCP 连续投屏（默认不挡）
+            if (_cfg.BlockDesktopTcp)
+            {
+                parts.Add("tcp.DstPort == " + _cfg.DesktopTcpPort);
+                parts.Add("tcp.SrcPort == " + _cfg.DesktopTcpPort);
+            }
             foreach (var raw in _cfg.BlockPorts)
             {
                 var s = (raw ?? "").Trim().ToLowerInvariant();

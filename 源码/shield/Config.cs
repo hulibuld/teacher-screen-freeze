@@ -16,6 +16,25 @@ namespace NcreShield
         public bool KeepHeartbeat = true;       // 保持在线心跳
         public bool BlockInbound = true;        // 丢弃教师入站控制/广播
         public bool FakeConnections = true;     // 对教师端保持"连接正常"的假信号
+
+        // 4806/TCP 连续投屏的总开关。教师端靠 5512/UDP 上一条 MESS feature=8 通知
+        // 让本机启动桌面编码器。拦住它，4806 即使被连上也没有画面。
+        public bool BlockRemoteView = true;
+
+        // 会话通道端口（MESS 下发走这里）。频道 1 = 5512，公式 5000 + 频道*512。
+        public int SessionPort = 5512;
+
+        // 4806/TCP 本身要不要一并挡。默认关：只挡 feature=8 更干净，
+        // 教师端连不上 TCP 反而可能弹提示。
+        public bool BlockDesktopTcp = false;
+        public int DesktopTcpPort = 4806;
+
+        // 教师端下发的 COMD 命令事务（锁屏/关机/远程运行等）。
+        public bool BlockCommand = true;
+
+        // 尾字节是否保留原帧的（默认按位置填实测值）。真机上若画面异常，
+        // 把这个改 true 可以排除尾字节这个变量。
+        public bool PreserveTailByte = false;
         public string MediaDir = "画面";
         public string VideoFile = "";
         public int SecondsPerImage = 8;

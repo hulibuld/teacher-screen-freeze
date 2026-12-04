@@ -28,6 +28,7 @@ namespace NcreShield
 
         public long StatHeartbeat, StatLantTotal, StatLantRewritten, StatLantPassthru;
         public long StatInboundDropped, StatFramesBuilt, StatErrors;
+        public long StatRemoteViewBlocked, StatCommandBlocked, StatTcpBlocked;
         public string LastError = "";
 
         public PacketCore(ShieldConfig cfg) { _cfg = cfg; }
@@ -46,6 +47,7 @@ namespace NcreShield
         {
             StatHeartbeat = StatLantTotal = StatLantRewritten = StatLantPassthru = 0;
             StatInboundDropped = StatFramesBuilt = StatErrors = 0;
+            StatRemoteViewBlocked = StatCommandBlocked = StatTcpBlocked = 0;
         }
 
         /// <summary>
@@ -56,7 +58,9 @@ namespace NcreShield
         {
             if (ipOff < 0 || ipOff + 20 > capLen) return Verdict.Pass;
             int proto = buf[ipOff + 9];
-            if (proto != 17) return Verdict.Pass;          // 只处理 UDP
+
+            if (proto == 6) return ProcessTcp(buf, ipOff, capLen, outbound);
+            if (proto != 17) return Verdict.Pass;          // 其余不碰
 
             int ihl = (buf[ipOff] & 0x0F) * 4;
             if (ihl < 20 || ipOff + ihl + 8 > capLen) return Verdict.Pass;
@@ -73,6 +77,33 @@ namespace NcreShield
             {
                 StatHeartbeat++;
                 return Verdict.Pass;
+            }
+
+            // ---- 教师发来的控制面 ----
+            if (!outbound)
+            {
+                // MESS：拦住「启动连续投屏」那条，其余（点名/公告/聊天）放行
+                if (ulen >= 16 && buf[pay] == 'M' && buf[pay + 1] == 'E'
+                    && buf[pay + 2] == 'S' && buf[pay + 3] == 'S')
+                {
+                    if (_cfg.BlockRemoteView && MessPacket.IsRemoteViewStart(buf, pay, ulen))
+                    {
+                        StatRemoteViewBlocked++;
+                        return Verdict.Drop;
+                    }
+                    return Verdict.Pass;
+                }
+
+                // COMD 命令事务：锁屏、关机、远程运行等都在这里。
+                // 单独由一个开关管，不受 BlockInbound 影响 —— 否则现在它
+                // 无论开关如何都会被 BlockInbound 丢掉，开关就失去意义了。
+                if (ulen >= 12
+                    && buf[pay] == 'D' && buf[pay + 1] == 'M'
+                    && buf[pay + 2] == 'O' && buf[pay + 3] == 'C')
+                {
+                    if (_cfg.BlockCommand) { StatCommandBlocked++; return Verdict.Drop; }
+                    return Verdict.Pass;
+                }
             }
 
             if (sp != _cfg.LantPort && dp != _cfg.LantPort) return Verdict.Pass;
@@ -108,11 +139,37 @@ namespace NcreShield
             if (from < 0 || n <= 0 || from + n > frame.Length) { StatLantPassthru++; return Verdict.Pass; }
 
             Buffer.BlockCopy(frame, from, buf, dataPos, n);
-            buf[dataPos + n] = LantBuilder.TailFor(h.Seq, h.Offset, h.Total, h.FragLen);
+            if (!_cfg.PreserveTailByte)
+                buf[dataPos + n] = LantBuilder.TailFor(h.Seq, h.Offset, h.Total, h.FragLen);
             Ip4.FixIp(buf, ipOff);        // 抓到的原包常是 offload 前的未填值，这里补成合法值
             Ip4.FixUdp(buf, ipOff);
             StatLantRewritten++;
             return Verdict.Modified;
+        }
+
+        /// <summary>
+        /// TCP：只处理 4806 连续投屏那条。默认不挡（见配置 BlockDesktopTcp），
+        /// 留着是为了在 feature=8 被绕过时还有第二道。
+        /// </summary>
+        Verdict ProcessTcp(byte[] buf, int ipOff, int capLen, bool outbound)
+        {
+            if (!_cfg.BlockDesktopTcp) return Verdict.Pass;
+
+            int ihl = (buf[ipOff] & 0x0F) * 4;
+            if (ihl < 20 || ipOff + ihl + 20 > capLen) return Verdict.Pass;
+            int tcp = ipOff + ihl;
+            int sp = (buf[tcp] << 8) | buf[tcp + 1];
+            int dp = (buf[tcp + 2] << 8) | buf[tcp + 3];
+
+            // 方向要和端口配对：进出两条都要挡，
+            // 教师连进来时目的端口是 4806，学生回包时源端口是 4806。
+            bool hit = outbound
+                ? (sp == _cfg.DesktopTcpPort)
+                : (dp == _cfg.DesktopTcpPort);
+            if (!hit) return Verdict.Pass;
+
+            StatTcpBlocked++;
+            return Verdict.Drop;
         }
 
         byte[] FrameFor(LantHeader h, byte[] buf, int dataPos)

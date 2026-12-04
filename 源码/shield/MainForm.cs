@@ -434,8 +434,9 @@ namespace NcreShield
                     _lblState.ForeColor = Color.FromArgb(16, 137, 62);
                     _lblMode.Text = "模式：驱动改写（可自定义画面）";
                     _lblStat.Text = string.Format(
-                        "心跳 {0} · 画面帧 {1} · 已改写分片 {2} · 拦截教师下发 {3}",
-                        _core.StatHeartbeat, _core.StatFramesBuilt, _core.StatLantRewritten, _core.StatInboundDropped);
+                        "心跳 {0} · 画面帧 {1} · 分片 {2}\r\n拦投屏通知 {3} · 拦命令 {4} · 拦广播 {5}",
+                        _core.StatHeartbeat, _core.StatFramesBuilt, _core.StatLantRewritten,
+                        _core.StatRemoteViewBlocked, _core.StatCommandBlocked, _core.StatInboundDropped);
                     if (_tray != null) _tray.Text = "教师端画面定格 · 运行中";
                     break;
 
