@@ -7,7 +7,7 @@ using System.Text;
 namespace NcreShield
 {
     /// <summary>
-    /// 威讯云教室 / Mythware e-Learning 已知报文的读写。
+    /// 威讯云教室已知报文的读写。
     /// 全部字段均来自机房实测 pcap，偏移量为 UDP 载荷内偏移（不含 IP/UDP 头）。
     ///
     /// 通用头（所有报文一致）：
