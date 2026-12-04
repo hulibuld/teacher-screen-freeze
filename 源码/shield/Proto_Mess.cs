@@ -71,3 +71,90 @@ namespace NcreShield
         }
     }
 }
+
+namespace NcreShield
+{
+    /// <summary>
+    /// COMD 命令事务（线上字节 "DMOC"）。
+    ///
+    /// 教师端的「锁屏、关机、重启、远程运行、结束进程、打开网址、退出学生端」
+    /// 全部走这一种报文。识别结构就能逐条挑掉，不用把整个端口封死。
+    ///
+    /// 结构（对照逆向结论与实际报文核对过）：
+    ///   +0x00  4   "DMOC"          线上字节，代码里常写成 COMD（大小端反的）
+    ///   +0x04  4   version = 0x00010000
+    ///   +0x08  4   总长 - 28
+    ///   +0x0C  16  事务 GUID（接收端不校验）
+    ///   +0x1C  4   事务超时，典型 20000
+    ///   +0x20  4   发送者 IP
+    ///   +0x24  4   payload 长度
+    ///   +0x28  4   payload 长度（重复一次）
+    ///   +0x2C  4   category
+    ///   +0x30  4   flags
+    ///   +0x34  4   cmdId
+    ///   +0x38  ... 参数
+    ///
+    /// cmdId（低位与 0x10000000 强制位分离后）：
+    ///   0x02 关闭所有程序   0x05 改显示名     0x06 黑屏锁键鼠
+    ///   0x0A 锁屏开关       0x0B 解锁密码     0x0F 远程运行
+    ///   0x12 结束远程进程   0x13 重启         0x14 关机
+    ///   0x15 退出学生端     0x18 打开网址
+    /// </summary>
+    static class ComdPacket
+    {
+        public const int MinLen = 0x38;
+
+        /// <summary>是不是 COMD 命令事务。</summary>
+        public static bool IsCommand(byte[] buf, int p, int len)
+        {
+            if (p < 0 || len < MinLen || p + MinLen > buf.Length) return false;
+            return buf[p] == 'D' && buf[p + 1] == 'M' && buf[p + 2] == 'O' && buf[p + 3] == 'C';
+        }
+
+        /// <summary>
+        /// 取 cmdId。返回 -1 表示结构不合法。
+        /// 这个值就是教师端要学生端干的事，是判断「该不该拦」的唯一依据。
+        /// </summary>
+        public static int CommandId(byte[] buf, int p, int len)
+        {
+            if (!IsCommand(buf, p, len)) return -1;
+
+            uint version = BitConverter.ToUInt32(buf, p + 4);
+            if (version != 0x00010000) return -1;
+
+            uint bodyLen = BitConverter.ToUInt32(buf, p + 8);
+            // 总长 - 28 应当等于 bodyLen；给一字节余量，避免个别版本差一拍就全放行
+            if (bodyLen == 0 || bodyLen > len - 28 + 1) return -1;
+
+            uint payA = BitConverter.ToUInt32(buf, p + 0x24);
+            uint payB = BitConverter.ToUInt32(buf, p + 0x28);
+            if (payA != payB) return -1;
+            if (payA > len) return -1;
+
+            int cmd = (int)(BitConverter.ToUInt32(buf, p + 0x34) & 0x0FFFFFFF);
+            return cmd < 0 || cmd > 0xFF ? -1 : cmd;
+        }
+
+        /// <summary>是否属于「拿走本机控制权」那一类，默认要拦。</summary>
+        public static bool IsDestructive(int cmd)
+        {
+            switch (cmd)
+            {
+                case 0x02:   // 关闭所有程序
+                case 0x06:   // 黑屏锁键鼠
+                case 0x0A:   // 锁屏
+                case 0x0B:   // 改密码
+                case 0x0F:   // 远程运行
+                case 0x12:   // 结束进程
+                case 0x13:   // 重启
+                case 0x14:   // 关机
+                case 0x15:   // 退出学生端
+                case 0x18:   // 打开网址
+                    return true;
+                default:
+                    // 0x05 改显示名之类不影响使用，放行
+                    return false;
+            }
+        }
+    }
+}

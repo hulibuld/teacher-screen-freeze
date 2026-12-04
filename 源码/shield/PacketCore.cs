@@ -95,13 +95,20 @@ namespace NcreShield
                 }
 
                 // COMD 命令事务：锁屏、关机、远程运行等都在这里。
-                // 单独由一个开关管，不受 BlockInbound 影响 —— 否则现在它
+                // 单独由 BlockCommand 管，不受 BlockInbound 影响 —— 否则它
                 // 无论开关如何都会被 BlockInbound 丢掉，开关就失去意义了。
-                if (ulen >= 12
-                    && buf[pay] == 'D' && buf[pay + 1] == 'M'
-                    && buf[pay + 2] == 'O' && buf[pay + 3] == 'C')
+                if (ComdPacket.IsCommand(buf, pay, ulen))
                 {
-                    if (_cfg.BlockCommand) { StatCommandBlocked++; return Verdict.Drop; }
+                    if (_cfg.BlockCommand)
+                    {
+                        int cmd = ComdPacket.CommandId(buf, pay, ulen);
+                        // 结构读不出来就整条丢（宁可多拦），能读出来就只丢危险的那几种
+                        if (cmd < 0 || ComdPacket.IsDestructive(cmd))
+                        {
+                            StatCommandBlocked++;
+                            return Verdict.Drop;
+                        }
+                    }
                     return Verdict.Pass;
                 }
             }

@@ -75,6 +75,22 @@ namespace NcreShield
             return Cat(Encoding.ASCII.GetBytes("MESS"), U32(1), U32(1), Ip(rcptIp), payload);
         }
 
+        /// <summary>按真实报文头构造一条 COMD 命令。</summary>
+        static byte[] RealHead(int cmd, string tea)
+        {
+            var b = new byte[0x38 + 16];
+            Buffer.BlockCopy(Encoding.ASCII.GetBytes("DMOC"), 0, b, 0, 4);
+            Buffer.BlockCopy(BitConverter.GetBytes(0x10000u), 0, b, 4, 4);
+            Buffer.BlockCopy(BitConverter.GetBytes((uint)(b.Length - 28)), 0, b, 8, 4);
+            Buffer.BlockCopy(BitConverter.GetBytes(20000u), 0, b, 0x1C, 4);
+            Buffer.BlockCopy(Ip(tea), 0, b, 0x20, 4);
+            Buffer.BlockCopy(BitConverter.GetBytes(16u), 0, b, 0x24, 4);
+            Buffer.BlockCopy(BitConverter.GetBytes(16u), 0, b, 0x28, 4);
+            Buffer.BlockCopy(BitConverter.GetBytes(0x200u), 0, b, 0x2C, 4);
+            Buffer.BlockCopy(BitConverter.GetBytes((uint)cmd), 0, b, 0x34, 4);
+            return b;
+        }
+
         static void Main()
         {
             Console.OutputEncoding = Encoding.UTF8;
@@ -135,6 +151,44 @@ namespace NcreShield
             Buffer.BlockCopy(pk4, 0, c4, 0, pk4.Length);
             Check(core.Process(c4, 0, pk4.Length, false) == Verdict.Drop, "COMD 命令被丢弃（锁屏/关机走这里）");
             Check(core.StatCommandBlocked == 1, "命令计数 +1");
+
+            Console.WriteLine("[4b] 按 cmdId 精细判断");
+
+            var check = new PacketCore(new ShieldConfig());
+            check.SetMedia(new PlaceholderSource());
+
+            int[][] destructive = {
+                new[]{0x02}, new[]{0x06}, new[]{0x0A}, new[]{0x0B},
+                new[]{0x0F}, new[]{0x12}, new[]{0x13}, new[]{0x14},
+                new[]{0x15}, new[]{0x18}
+            };
+            foreach (var d in destructive)
+            {
+                int want = d[0];
+                var pkt0 = RealHead(want, TEA);
+                int got = ComdPacket.CommandId(pkt0, 0, pkt0.Length);
+                Check(got == want && ComdPacket.IsDestructive(got),
+                    string.Format("cmdId 0x{0:X2} 识别且判定为危险", want));
+            }
+
+            Check(ComdPacket.CommandId(RealHead(0x05, TEA), 0, RealHead(0x05, TEA).Length) == 0x05
+                  && !ComdPacket.IsDestructive(0x05), "cmdId 0x05（改显示名）不算危险，放行");
+
+            // 强制位要去掉再判断
+            var forced = RealHead(0x14 | 0x10000000, TEA);
+            Check(ComdPacket.CommandId(forced, 0, forced.Length) == 0x14,
+                "带 0x10000000 强制位时仍读出 cmdId=0x14");
+
+            // 结构坏掉要整条丢
+            var broken = RealHead(0x14, TEA);
+            Buffer.BlockCopy(U32(0xDEAD), 0, broken, 0x24, 4);   // payload 长度对不上
+            Check(ComdPacket.CommandId(broken, 0, broken.Length) == -1, "结构不一致时返回 -1");
+
+            var brokenPkt = Wrap(TEA, STU, 4705, 4705, broken, 17);
+            var cb = new byte[brokenPkt.Length + 32];
+            Buffer.BlockCopy(brokenPkt, 0, cb, 0, brokenPkt.Length);
+            Check(check.Process(cb, 0, brokenPkt.Length, false) == Verdict.Drop,
+                "结构坏掉的 COMD 整条丢弃（宁可多拦）");
 
             var nodmoc = new PacketCore(new ShieldConfig { BlockCommand = false });
             nodmoc.SetMedia(new PlaceholderSource());
